@@ -1,0 +1,10 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "stable-prompt-prefix",
+  "displayName": "Stable Prompt Prefix for Antigravity",
+  "version": "0.2.0",
+  "description": "Default-on static policy and optional diagnostics for Gemini 4 Neon/Hydrogen on direct gateways. No hooks, proxy, or model requests.",
+  "suggestedPrompts": [
+    "诊断当前直连协议与缓存读数"
+  ]
+}

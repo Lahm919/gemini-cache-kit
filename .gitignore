@@ -1,0 +1,13 @@
+*.csv
+*.jsonl
+*.zstd
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.zip
+*.tmp
+.env*
+.gemini-cache-kit-owned
+node_modules/
+/LOCAL-EVIDENCE.md
