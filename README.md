@@ -1,4 +1,4 @@
-# Gemini 4 缓存优化套件 · v0.3.0
+# Gemini 4 缓存优化套件 · v0.3.1
 
 面向 DSH Desktop 与 Antigravity + CC Switch 的 Ludies API。DSH 现有原生可启停 bundle 用于 Gemini Neon/Hydrogen；Antigravity 保留原有 `stable-prompt-prefix`。插件只影响新任务的 Agent 指令，不改 API 路由、模型别名、档位、令牌和历史，也不保证第三方缓存一定命中。
 
@@ -19,7 +19,7 @@ npm pack .\dsh\plugin --pack-destination .\dist
 
 安装后确认 `dsh-gemini-cache-kit` 出现在「已安装」并且其 policy 组件为已启用。待 Agent 空闲后按 DSH 提示重启 profile，再开始新会话。插件中心可逐组件开关；OFF 与 ON 两个实验组都使用同一个已安装包。
 
-本机检测到 DSH generation 安装未决，管理器日志中的 `@deepseek-ai/dsh-experimental-agent-team-profile` 缺少可读 package manifest。此版本的 DSH 安装后端在增加 bundle 前会校验其他已启用 generation，因此目前新版 **尚未安装或启用在插件中心**。`billion-context` 当前为 0.1.219，仍保持原状。先在 DSH 自身修复损坏的 installation generation；不要绕过 generation 管理器，也不要重写 `node_modules`。
+本机 `billion-context` generation 与 DSH 投影不一致：投影期望 `billion-context+0.1.218+f4508879d7e0`，但活动 profile 的 `node_modules` 已被外部更新到 0.1.219，且不再是 generation 管理器预期的链接。DSH 因此报告外部修改；其安装后端会阻止新增其他 bundle。本机新版 **尚未安装或启用在插件中心**。先停止外部更新器、备份要保留的 Bili 数据，再用 DSH 自身插件管理器修复/重装现有 `billion-context`，之后导入新版 tarball。不要绕过 generation 管理器或直接改写 profile `node_modules`。
 
 检查与安全归档旧 v0.2 规则和 skill：
 
