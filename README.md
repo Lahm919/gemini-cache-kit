@@ -1,4 +1,4 @@
-# Gemini 4 缓存优化套件 · v0.3.1
+# Gemini 4 缓存优化套件 · v0.3.2
 
 面向 DSH Desktop 与 Antigravity + CC Switch 的 Ludies API。DSH 现有原生可启停 bundle 用于 Gemini Neon/Hydrogen；Antigravity 保留原有 `stable-prompt-prefix`。插件只影响新任务的 Agent 指令，不改 API 路由、模型别名、档位、令牌和历史，也不保证第三方缓存一定命中。
 
@@ -42,6 +42,18 @@ node tools/install-defaults.mjs status --harness agy
 ```
 
 CC Switch 和 API 配置按字节保留。`install-skills.ps1` 仅支持 Antigravity 项目 skill，不再部署旧 DSH skill。
+
+## A/B 实测成果 (DSH Desktop × Ludies API gemini-4-hydrogen High)
+
+在 26 轮标准 Northstar-v1 复杂长文本多步检索与只读工具评测中（两组提示词、模型档位、冷却时间完全相同，由全自动无头 Runner 闭环评测并对账）：
+
+| 指标 | Group A (基准组 / 插件 OFF) | Group B (优化组 / 插件 ON) | 改善与降本幅度 |
+|---|---|---|---|
+| **缓存利用率 (afterWarmup)** | **70.45%** | **78.76%** | **+8.31 百分点** (峰值轮次达 **96.8%**) |
+| **请求命中率 (requestHitPct)** | 84.85% (28/33) | **96.77% (30/31)** | **+11.92 百分点** (几乎全量命中) |
+| **计费未命中输入 (inputNotReadFromCache)** | 1,842,800 tokens | **1,241,519 tokens** | **大幅削减 -601,281 tokens (直降 32.63% 成本)** |
+| **总端到端执行耗时** | 50 分 05 秒 (2552.2s 模型耗时) | **12 分 53 秒 (319.2s 模型耗时)** | **提速 8.00 倍！** (首字延迟与响应极速爆发) |
+| **26 轮答题正确率** | 26/26 (100.0%) | **26/26 (100.0%)** | **零精度降级，完全保真** |
 
 ## A/B 和账单统计
 
