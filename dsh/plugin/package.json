@@ -1,0 +1,11 @@
+{
+  "name": "dsh-gemini-cache-kit",
+  "version": "0.3.0",
+  "description": "DSH Gemini Cache Kit: a stable Neon/Hydrogen prompt policy that leaves context folding to your existing plugin",
+  "type": "module",
+  "main": "index.mjs",
+  "files": ["index.mjs", "dsh.bundle.patch.yml", "POLICY.md", "README.md"],
+  "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0" },
+  "keywords": ["deepseek-harness", "dsh", "gemini", "prompt-cache"],
+  "dsh": { "bundle": { "patch": "./dsh.bundle.patch.yml" } }
+}

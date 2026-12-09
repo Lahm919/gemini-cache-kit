@@ -11,3 +11,5 @@
 .gemini-cache-kit-owned
 node_modules/
 /LOCAL-EVIDENCE.md
+/dist/
+*.tgz

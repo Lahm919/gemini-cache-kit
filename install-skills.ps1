@@ -1,7 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('DSH','Antigravity','Both')][string]$Harness,
+    [Parameter(Mandatory)][ValidateSet('Antigravity','Both')][string]$Harness,
     [Parameter(Mandatory)][string]$Workspace
 )
 $ErrorActionPreference = 'Stop'
@@ -9,36 +9,18 @@ $workspaceItem = Get-Item -LiteralPath $Workspace -Force
 $root = $workspaceItem.FullName
 if (-not $workspaceItem.PSIsContainer -or ($workspaceItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Workspace must be an existing, ordinary directory.' }
 if ($root -eq $HOME -or -not $workspaceItem.Parent) { throw 'Select a project, not your home or a volume root.' }
-$targets = @()
-if ($Harness -in 'DSH','Both') {
-    $targets += @{ Source = 'dsh/gemini-cache-dsh/SKILL.md'; Parts = @('.dsh','skills','gemini-cache-dsh') }
+$dest = Join-Path $root '.agents\skills\gemini-cache-agy'
+foreach ($path in @((Join-Path $root '.agents'), $dest, (Join-Path $dest 'scripts'))) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) { throw "Not a normal directory: $path" }
 }
-if ($Harness -in 'Antigravity','Both') {
-    $targets += @{ Source = 'antigravity/skills/gemini-cache-agy/SKILL.md'; Parts = @('.agents','skills','gemini-cache-agy') }
-}
-# Check all destinations first. Never follow a link in the installation subpath.
-$copies = foreach ($entry in $targets) {
-    $dest = $root
-    foreach ($part in $entry.Parts) {
-        $dest = Join-Path $dest $part
-        $item = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
-        if ($item -and (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-            throw "Not a normal directory: $dest"
-        }
-    }
-    $file = Join-Path $dest 'SKILL.md'
-    if (Test-Path -LiteralPath $dest) { throw "Destination already exists; not changing it: $dest" }
-    $src = Join-Path $PSScriptRoot $entry.Source
-    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "Missing kit source: $src" }
-    $helper = Join-Path (Split-Path $src -Parent) 'scripts/evidence-tail.mjs'
-    if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Missing evidence-tail.mjs in the kit source.' }
-    @{ Directory = $dest; File = $file; Source = $src; Helper = $helper }
-}
-foreach ($copy in $copies) {
-    if ($PSCmdlet.ShouldProcess($copy.File, 'Install workspace skill')) {
-        [void][IO.Directory]::CreateDirectory((Join-Path $copy.Directory 'scripts'))
-        [IO.File]::Copy($copy.Helper, (Join-Path $copy.Directory 'scripts/evidence-tail.mjs'), $false)
-        [IO.File]::Copy($copy.Source, $copy.File, $false)
-        Write-Output $copy.File
-    }
+if (Test-Path -LiteralPath $dest) { throw "Destination already exists; not changing it: $dest" }
+$skill = Join-Path $PSScriptRoot 'antigravity\skills\gemini-cache-agy\SKILL.md'
+$helper = Join-Path $PSScriptRoot 'antigravity\skills\gemini-cache-agy\scripts\evidence-tail.mjs'
+if (-not (Test-Path -LiteralPath $skill -PathType Leaf) -or -not (Test-Path -LiteralPath $helper -PathType Leaf)) { throw 'Missing Antigravity skill source.' }
+if ($PSCmdlet.ShouldProcess($dest, 'Install Antigravity workspace skill')) {
+    [void][IO.Directory]::CreateDirectory((Join-Path $dest 'scripts'))
+    [IO.File]::Copy($helper,(Join-Path $dest 'scripts\evidence-tail.mjs'),$false)
+    [IO.File]::Copy($skill,(Join-Path $dest 'SKILL.md'),$false)
+    Write-Output (Join-Path $dest 'SKILL.md')
 }

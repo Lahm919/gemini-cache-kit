@@ -1,41 +1,63 @@
-# Gemini 4 缓存优化套件 · v0.2.0
+# Gemini 4 缓存优化套件 · v0.3.0
 
-适用于 **DSH Desktop / Antigravity + CC Switch 的 Ludies OpenAI 兼容直连**。对 Neon/Hydrogen 的多步任务默认生效：固定请求前缀、缩小工具输出、低频监控只送增量、避免已经无进展的重试。单轮问答照常。详细技能只在诊断时加载。
+面向 DSH Desktop 与 Antigravity + CC Switch 的 Ludies API。DSH 现有原生可启停 bundle 用于 Gemini Neon/Hydrogen；Antigravity 保留原有 `stable-prompt-prefix`。插件只影响新任务的 Agent 指令，不改 API 路由、模型别名、档位、令牌和历史，也不保证第三方缓存一定命中。
 
-套件不改 API 路由、令牌、模型、档位、定时任务或既有会话，不代理、抓包、预热或发模型请求。规则改变的是下一次真实任务的工具与上下文选择；不能强制上游缓存命中。模型份额与命中率按精确别名分开统计。
+- [机制和来源](RESEARCH.md) · [更新记录](CHANGELOG.md)
+- [DSH 原生插件](dsh/plugin/) · [Gemini Neon High A/B 手册](benchmarks/DSH-NEON-AB.zh-CN.md)
+- [离线缓存审计](tools/cache-audit.mjs)
 
-- [版本与实测说明](CHANGELOG.md) · [机制、调研和 A/B 方案](RESEARCH.md)
-- [DSH 默认规则](dsh/gemini-cache-dsh/DEFAULT.md) · [Antigravity 默认规则](antigravity/rules/AGENTS.md)
-- [离线审计](tools/cache-audit.mjs) · [逐机检查直连](tools/check-direct.mjs)
+## DSH Desktop
 
-## 默认安装、检查、回滚（Node.js 24+）
+v0.2 使用的全局 `AGENTS.md` 和旧 skill 已按原始安装收据移出自动加载位置，副本在 `%APPDATA%/dsh-desktop/harness/.backups/`。清理没有改 `billion-context`。仓库中的 v0.2 原件只用于识别和验证旧文件，不再是插件入口。
 
-在解压后的套件目录运行；Windows DSH Desktop 使用检测到的 `%APPDATA%/dsh-desktop/harness`，其他 DSH 使用 `DSH_HOME` 或 `~/.dsh`。Antigravity 使用 `~/.gemini/config`。必须先有客户端配置，可用 `--harness dsh` 或 `--harness agy` 只处理其一；非默认路径用 `--dsh-home DIR`、`--agy-config DIR` 显式指定。
-
-```powershell
-node tools/install-defaults.mjs install --dry-run
-node tools/install-defaults.mjs install
-node tools/install-defaults.mjs status
-node tools/check-direct.mjs
-```
-
-- **DSH**：安装全局技能 `gemini-cache-dsh`，仅在 DSH home 的 `AGENTS.md` 写入一个有边界的规则块，保留其他内容。DSH 的原生用户级指令会在任务上下文中加载，不用手动提示加载 skill。
-- **Antigravity**：目录 `plugins/stable-prompt-prefix` 注册为启用；插件 `rules/AGENTS.md` 随启用自动激活，不需要 `/gemini-cache-agy`、代理或每轮 hook。正在运行的旧会话或进程可能继续使用旧上下文；等任务安全结束后重新打开客户端，并开一个新任务验证，不要强制重启正在工作的 Agent。
-- **另一台电脑**须各自安装，并运行 `node tools/check-direct.mjs`：必须区分本机 `direct + openai + Ludies` 配置和账单真实 `/v1/chat/completions` 路径。若这台机器是 `/v1beta/models/...:streamGenerateContent`，先在该机 CC Switch 选对 Antigravity 的直连供应商与协议，等空闲后重新打开客户端；然后在**自然下一条真实任务**对照 Ludies 账单。检查器只报状态，不唤醒、不改配置，也不会打印密钥、令牌或 URL 查询。
-- **回滚**：`node tools/install-defaults.mjs disable` 移除 DSH 管理块并把 Antigravity 本插件设为 disabled，保留技能文件供复用。安装器拒绝接管同名非托管目录、覆盖已被用户修改的插件文件，拒绝路径链接；重复安装可复核为零变更。不要同时在同一客户端启用另一个同名项目级技能，并避免把一段规则重复安装到全局与项目。如果只想试项目级技能，可继续使用旧版方式 `./install-skills.ps1 -Harness Both -Workspace <project>`；项目级脚本只装技能，**不默认启用规则**。
-
-加载路径：[DSH Skills](https://deepseek-harness.github.io/deepseek-harness/reference/subsystems/skills) · [Antigravity Build plugins](https://antigravity.google/docs/build-plugins/) · [Antigravity Rules](https://antigravity.google/docs/rules/)。
-
-## 离线验收
+修复 generation 状态后，在「插件管理器 → 添加插件 → 安装第三方插件」导入下面生成的 tarball：
 
 ```powershell
-node tools/cache-audit.mjs dsh '<session-dir>/session.v4.jsonl.zstd'
-node tools/cache-audit.mjs agy '<conversation-dir>/.system_generated/logs/transcript_full.jsonl'
-node tools/cache-audit.mjs ludies '<first-export>.csv' '<next-export>.csv' --model gemini-4-neon `
-  --from '2026-12-08T02:00:00+08:00' --to '2026-12-08T02:30:00+08:00'
+New-Item -ItemType Directory -Path .\dist -Force | Out-Null
+npm pack .\dsh\plugin --pack-destination .\dist
 ```
 
-- `--to` 不含结束，输出时间 UTC；`--warmup 1` 另报去掉第一条的子样本，仍保留全样本。DSH 默认排除继承历史；Ludies 中文 CSV 可按 Request ID 去重并过滤非「消耗」记录。导出可能仅当前页，账户级时间窗不等于单台设备或单个会话。
-- `requestHitPct` 看缓存读大于零的请求占比；`cachedInputPct` 看输入的加权复用量。`shortGapSameGroupN/shortGapHits` 看 ≤60 秒同类相邻步骤，`longGap20mSameGroupN/longGap20mHits` 看 ≥20 分钟；不要把间隔阈值当成缓存 TTL。账单有 `billedZeroOutputRows`、零输出费用和最大疑似重复串。输入一样、零读、零输出只能作为排查信号，可能仍有工具调用或计量缺失。首字延迟、错误和实际费用一起看。
-- DSH/AGY 本地输入为未缓存输入，工具会加回缓存读；Ludies 不加。输入、输出、缓存和计费的统计分母见 [调研附录](RESEARCH.md)；完整日志、IP、Request ID、账号和令牌不上传、不出现在聚合结果。`scripts/evidence-tail.mjs` 仅对获准且适合进入模型上下文的 UTF-8 日志运行；限查末尾 64 KiB，返约 3.5 KiB，不读未脱敏鉴权日志。
-- 测试：`node --test`、`./tests/installer.test.ps1`（旧项目安装器）。可在任务开关规则前后各取同档位、同 route 和同类型任务，保留冷启动，分别比较短链和低频，优先降低未缓存 token 与**每个完成任务实扣**，而非填充提示词凑到 90%。
+安装后确认 `dsh-gemini-cache-kit` 出现在「已安装」并且其 policy 组件为已启用。待 Agent 空闲后按 DSH 提示重启 profile，再开始新会话。插件中心可逐组件开关；OFF 与 ON 两个实验组都使用同一个已安装包。
+
+本机检测到 DSH generation 安装未决，管理器日志中的 `@deepseek-ai/dsh-experimental-agent-team-profile` 缺少可读 package manifest。此版本的 DSH 安装后端在增加 bundle 前会校验其他已启用 generation，因此目前新版 **尚未安装或启用在插件中心**。`billion-context` 当前为 0.1.219，仍保持原状。先在 DSH 自身修复损坏的 installation generation；不要绕过 generation 管理器，也不要重写 `node_modules`。
+
+检查与安全归档旧 v0.2 规则和 skill：
+
+```powershell
+node tools/install-defaults.mjs status --harness dsh
+node tools/install-defaults.mjs disable --harness dsh --dry-run
+node tools/install-defaults.mjs disable --harness dsh
+```
+
+只清除内容、hash 收据和目录结构都与 v0.2 安装吻合的旧文件。修改过或带其他内容的目标拒绝清理；完成后从输出的 `.backups/gemini-cache-kit-v020-<id>/` 找回原规则和 skill。此命令不安装 DSH 插件。
+
+## Antigravity
+
+Node.js 24+。只操作 Antigravity 时，可沿用原安装器：
+
+```powershell
+node tools/install-defaults.mjs install --harness agy --dry-run
+node tools/install-defaults.mjs install --harness agy
+node tools/install-defaults.mjs status --harness agy
+```
+
+CC Switch 和 API 配置按字节保留。`install-skills.ps1` 仅支持 Antigravity 项目 skill，不再部署旧 DSH skill。
+
+## A/B 和账单统计
+
+参照 [A/B 说明](benchmarks/DSH-NEON-AB.zh-CN.md)。生成套件含 26 条提示、只读虚构 TSV、答案表与 SHA-256 文件清单。总提示约 143 kB；按英文约 4 bytes/token 与历史完整回放的简易估算，每组用户提示文本自身约 1,032,654 tokens。真实输入量会因 DSH 系统提示、工具、模型回复、压缩、重试和错误等变化，以 Ludies 导出为准。
+
+```powershell
+node tools/cache-audit.mjs ludies A.csv --model gemini-neon --api openai-completions --warmup 1
+node tools/cache-audit.mjs ludies B.csv --model gemini-neon --api openai-completions --warmup 1
+```
+
+`--api openai-completions` 要求导出中有 `请求路径` 列且请求值为 `/v1/chat/completions`。再按唯一测试令牌、精确模型名与时间窗分开账单。`requestHitPct` 代表命中请求比例；`cachedInputPct` 是按总输入 token 加权后的复用率，两者不要混称。首条用量可作为敏感性分析剔除，`afterWarmup` 并不证明其余调用为热缓存。建议固定同一题数，并另用新 seed 交换顺序复测。
+
+离线验证：
+
+```powershell
+node --test tests/*.test.mjs
+```
+
+工具不会打印 Prompt、Request ID、令牌、IP 或 API 密钥。私密日志和账单 CSV 不要提交到仓库。

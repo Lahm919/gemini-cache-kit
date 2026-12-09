@@ -1,27 +1,42 @@
-# Gemini 4 Neon / Hydrogen：优化与验收
+# Gemini Neon / Hydrogen 缓存：插件设计与验证
 
-## 先分清缓存、协议和本地统计
+## 上游机制
 
-- [Google AI Studio Context caching](https://aistudio.google.com/docs/caching?generate-content=true)：Gemini 4 的上游隐式缓存按实际 token 前缀匹配，Neon/Hydrogen 门槛为 4,096，且至少尾部 2,050 token 按普通输入处理。保留命中由上游尽力而为，不能靠额外发请求保证，也不支持 Gemini 4 的显式 `cachedContents`。
-- 原生请求用 `systemInstruction`、`contents/parts` 和工具声明。OpenAI 兼容请求用 `messages`、`tools` 及工具调用历史。思考档位、工具 schema/顺序、系统指令和会话历史被转换或改写，都可能改变有效前缀。工具调用对应的签名应原样续接。见 [OpenAI 兼容说明](https://aistudio.google.com/docs/openai) 和 [Thought signatures](https://aistudio.google.com/docs/thought-signatures?generate-content=true)。
-- 本机 CC Switch 直连把连接配置写给 Antigravity；检查每台设备实际读到的 `gateway.wireProtocol`，并从 Ludies 的实际请求路径辨别 `/v1/chat/completions` 与 `/v1beta/models/...:streamGenerateContent`，不要从「协议转换」标签推断入口和上游路由。参见 [CC Switch 发行说明](https://github.com/farion1231/cc-switch/releases)。
-- 连续工具调用、间隔很久的监控唤醒、断点压缩和模型切换分别看。长时间仍可能命中；不应以短样本反推缓存 TTL。续接以少传新数据为目标；没有进展或证据时改变方法，避免有费的重复请求。
-- 账单中 `输出=0` 可能是工具轮次或用量缺失，不等于没有结果。相同输入长度也不是相同上游请求。两者和 `缓存读=0` 同时连串出现时，核对流状态、工具证据和实际路径，不自动重试。Ludies 以实际实扣为准。
+Google 给 Neon/Hydrogen 标注隐式 prefix caching 和 4,096 token 最小门槛。Gemini 4 按请求重新计算尾部 2,050 tokens；满足最小前缀和增量条件时，前次请求前缀才可能复用。命中取决于服务端缓存和最终请求序列，工具包无法强制上游命中。Google 建议让 `thinking_level`、tools 和 `system_instruction` 的内容与顺序保持一致。
 
-## 设计取舍
+通过 OpenAI 兼容端点发 `/v1/chat/completions` 时，会先把请求结构适配给 Gemini 服务。客户端 model alias、工具 schema/次序、系统提示及中间代理序列化都会影响送达服务端的前缀。本机缓存统计应按 Ludies 导出里的请求路径和实际模型别名过滤，不从 DSH 界面标签推断流量路径。
 
-| 候选 | 本套件做法 |
-|---|---|
-| [DSH 原生上下文与压缩](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/compaction) | 在工具产生输出时限量，保留原生压缩。只在阶段边界重整必要信息，不改写已进入请求的工具历史。 |
-| [`dsh-compressor`](https://github.com/lifeodyssey/dsh-compressor) / [`dsh-token-optimizer`](https://github.com/Snow-ea/dsh-token-optimizer) | 借鉴确定性缩短新工具输出、保留可追回证据。不额外安装会改工具结果或压缩时机的第三方扩展。 |
-| [Antigravity hooks](https://antigravity.google/docs/hooks/) / [插件](https://antigravity.google/docs/build-plugins/) | 用静态 `rules/AGENTS.md` 随启用自动生效，而不是每轮从 `PreInvocation` 注入动态消息。`PostToolUse` 不是重写原始请求的接口。 |
-| [Antigravity Context Intelligence](https://github.com/souhhcong/antigravity-context-intelligence) | 观测可视化可以另行使用，不能强制第三方网关命中。本套件没有引入此依赖。 |
+对 Gemini 4 每次至少处理 2,050-token 尾窗而言，10,000 token 输入理论缓存读比例约不超过 79.5%；总完整输入越长，这个固定尾窗的比例越低。在大于 20,500 tokens 后才可能超过 90%。这是理想条件下的算术上限估算，不是保证值。缓存输入费率折扣、请求命中比例和加权缓存 token 比例分别是不同指标。
 
-## 怎么判断有效
+## DSH 设计与 billion-context 兼容边界
 
-1. 每个 harness × 精确模型别名 × 任务类型分别做 A/B。A 不用规则，B 启用规则；其他路由、令牌计费组、实际档位、工具和输入范围尽量相同。不要把不同机器或模型池的全账户账单混作单一对照，也不要把新规则装到一半的活动会话当作冷启动样本。
-2. 建议每组至少 3 个真实任务、30 次成功用量记录后再看趋势。总样本保留首次冷启动、重试和长间隔唤醒，另列连续工具调用。记录完成率、失败次数、成本、P50/P95 首字时延。
-3. 分开看请求命中率和 token 复用率。请求读到任何缓存就算命中；token 比率是 `Σ缓存读 / Σ完整输入`。例如 10,000 token 请求，2,050 token 不可复用的下限意味着理论最多约 79.5%；不要为 90% 凑无用长度。即使比率变低，只要完成相同任务付费或未缓存输入更少，也可能是有效优化。
-4. DSH 和 Antigravity 本地用量按本工具支持的日志格式归一：本地未缓存输入加缓存读；Ludies `输入Tokens` 已包含读缓存。`shortGap*` / `longGap20m*` 只是分桶；账单看不到会话边界、原始请求体或上游项目，先按设备与任务限定样本。若客户端与账单读数冲突，先解决统计口径或流式转换问题。
+DSH Desktop bundle 按自身 system-prompt assembly API 注册一个固定 section，只在捕获到 Gemini Neon/Hydrogen model ID 时出现。high reasoning level 继续由 DSH route 设置决定。该插件不发送 HTTP 请求、不添加工具、不读取运行日志、不改造工具输出、不控制压缩、不改写 history 或 thought/tool signature。
 
-发布包只包含代码、文档和合成测试，不含设备、会话历史、账单明细、密钥、用户配置或安装收据。
+`billion-context` 继续负责它原本的上下文折叠。两个插件 ID 各自独立，kit 不调用 Bili 的 API、不共享设置、不截断其输出。DSH A/B 保持 Bili 相同启停与版本，只切换本 bundle 组件。
+
+公开社区候选 [`dsh-compressor`](https://github.com/lifeodyssey/dsh-compressor) 和 [`dsh-token-optimizer`](https://github.com/Snow-ea/dsh-token-optimizer) 走确定性工具结果压缩/上下文优化路线，可减少冗余历史，但也会改变缓存请求增量、证据保真度与下一步时序。为避免和现有 Bili 重叠，这个 kit 学习“从来源筛选新输出”和“保留可追溯证据”的做法，但用固定提示实现，不安装第二套压缩/传输拦截器。
+
+## 请求保持稳定的做法
+
+- 固定新会话的 workspace、provider、精确 model ID、high 档、agent preset、MCP/工具集合和 OpenAI 兼容 path。测量期间不切换或动态更新这些选择。
+- 只追加必要的新用户事实；从磁盘先筛选和统计，向模型返回命中行、数字、错误与必要片段。日志留在授权的本地工作区。
+- 不重复粘贴 system prompt、工具说明、旧进度和完整工具结果。不发空请求保活，也不为达到目标比率而灌入无用 token。
+- 继续用 DSH 原生 history。需要 context compaction 时按 Bili 与 DSH 既定行为统一处理，并标记前后边界。
+- 缓存有时按项目共享，Ludies 上游路由细节不可见。顺序运行、后台会话和缓存暖身会影响单次 A/B。建议用第二套同结构不同 seed 的数据交换执行先后，再分别导出每组账单时间窗。
+
+## 指标
+
+- `requestHitPct` = 有 `缓存读Tokens > 0` 的有效请求占比。
+- `cachedInputPct` = `Σ缓存读Tokens / Σ完整输入Tokens`。Ludies 导出的输入值已经包含缓存读量，不要加两次。
+- 并列报告两项比例、总请求、完整 token、未缓存 token、费用、实际完成题数、错误与首字延迟。只有缓存比例更高但结果变差，不算整体优化。
+
+## 原始来源
+
+- [Google AI Studio：context caching](https://ai.google.dev/gemini-api/docs/caching)
+- [Google AI Studio：OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)
+- [Google Cloud：Gemini 4 Neon](https://docs.cloud.google.com/gemini/platform/models/gemini/4-neon)
+- [Google Cloud：Gemini 4 Hydrogen](https://docs.cloud.google.com/gemini/platform/models/gemini/4-hydrogen)
+- [DeepSeek Harness：system prompt](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/system-prompt)
+- [DeepSeek Harness：install bundle](https://deepseek-harness.github.io/deepseek-harness/en/user/develop/basic/publish)
+- [billion-context](https://github.com/ranxianglei/billion-context)
+- [dsh-compressor](https://github.com/lifeodyssey/dsh-compressor) · [dsh-token-optimizer](https://github.com/Snow-ea/dsh-token-optimizer)

@@ -5,7 +5,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 const MAG = 0xfd2fb528;
 const LIMIT = 128 * 1024 * 1024;
-const target = /(?:^|\/)gemini-4-(?:neon|hydrogen)(?:$|-[a-z\d-]+$)/i;
+const target = /(?:^|\/)gemini-(?:4-)?(?:neon|hydrogen)(?:$|-[a-z\d-]+$)/i;
 const num = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const pct = (a, b) => b ? Math.round(10000 * a / b) / 100 : null;
 const iso = t => new Date(t).toISOString();
@@ -213,16 +213,17 @@ function report(rows) {
 }
 
 export function audit(source, buffers, opts = {}) {
-  const { includeSeed = false, from = -Infinity, to = Infinity, warmup = 0, model } = opts;
+  const { includeSeed = false, from = -Infinity, to = Infinity, warmup = 0, model, api } = opts;
   const shape = {}; let invalidTimes = 0;
   const scope = t => Number.isFinite(t) ? t >= from && t < to : (invalidTimes++, false);
   if (source !== 'ludies' && buffers.length !== 1) fail('Supply exactly one DSH session or Antigravity transcript per command.');
   const rows = source === 'dsh' ? collectDsh(buffers[0], includeSeed, scope, shape) :
     source === 'agy' ? collectAgy(buffers[0], scope, shape) : collectLudies(buffers, scope, shape);
-  let invalidUsage = 0;
+  let invalidUsage = 0, excludedApi = 0;
   const groups = new Map();
   for (const x of rows.sort((a, b) => a.t - b.t)) {
     if (model && x.model !== model) continue;
+    if (api && x.api !== api) { excludedApi++; continue; }
     if (![x.full, x.r, x.o].every(num) || !x.full || x.r > x.full) { invalidUsage++; continue; }
     // Values here are only model/provider IDs and wire labels; do not emit request IDs, IPs or prompt bodies.
     const label = { model: x.model, provider: x.provider, responseModel: x.responseModel, api: x.api };
@@ -230,7 +231,7 @@ export function audit(source, buffers, opts = {}) {
     if (!groups.has(k)) groups.set(k, { label, rows: [] });
     groups.get(k).rows.push(x);
   }
-  return { source, ...shape, invalidTimes, invalidUsage, warmupExcludedPerGroup: warmup,
+  return { source, ...shape, invalidTimes, invalidUsage, ...(api ? { apiFilter: api, excludedApi } : {}), warmupExcludedPerGroup: warmup,
     groups: Array.from(groups.values(), v => ({ ...v.label, all: report(v.rows),
       ...(warmup ? { afterWarmup: report(v.rows.slice(warmup)) } : {}) })) };
 }
@@ -238,7 +239,7 @@ export function audit(source, buffers, opts = {}) {
 function main(args) {
   const [source, ...tail] = args;
   if (args.includes('--help') || !source) {
-    console.log('node tools/cache-audit.mjs dsh|agy|ludies FILE [FILE...] [--from ISO] [--to ISO, exclusive] [--model EXACT] [--warmup N] [--include-seed]\nDSH: session.v4.jsonl.zstd or JSONL; AGY: transcript_full.jsonl; Ludies: Chinese CSV, times UTC+08. Output timestamps UTC.');
+    console.log('node tools/cache-audit.mjs dsh|agy|ludies FILE [FILE...] [--from ISO] [--to ISO, exclusive] [--model EXACT] [--api openai-completions|genai] [--warmup N] [--include-seed]\nDSH: session.v4.jsonl.zstd or JSONL; AGY: transcript_full.jsonl; Ludies: Chinese CSV, times UTC+08. Output timestamps UTC.');
     return;
   }
   if (!['dsh', 'agy', 'ludies'].includes(source)) fail('Choose dsh, agy, or ludies.');
@@ -246,10 +247,11 @@ function main(args) {
   for (let i = 0; i < tail.length; i++) {
     const k = tail[i];
     if (k === '--include-seed' && source === 'dsh') opts.includeSeed = true;
-    else if (['--from', '--to', '--model', '--warmup'].includes(k)) {
+    else if (['--from', '--to', '--model', '--api', '--warmup'].includes(k)) {
       const value = tail[++i]; if (!value || value.startsWith('--')) fail(`Missing ${k} value.`);
       const key = k.slice(2);
-      opts[key] = key === 'model' ? value : key === 'warmup' ? Number(value) : time(value);
+      opts[key] = ['model','api'].includes(key) ? value : key === 'warmup' ? Number(value) : time(value);
+      if (key === 'api' && (source !== 'ludies' || !['openai-completions','genai'].includes(value))) fail('--api requires Ludies with a known wire label.');
       if (key === 'warmup' && (!/^\d+$/.test(value) || !num(opts[key]))) fail('Warm-up must be a nonnegative integer.');
       if ((key === 'from' || key === 'to') && !Number.isFinite(opts[key])) fail('Use ISO times with Z or an offset such as +08:00.');
     } else if (k.startsWith('--')) fail('Unknown option.');

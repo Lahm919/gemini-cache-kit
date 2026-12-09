@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { audit, csvRows, dshEvents } from '../tools/cache-audit.mjs';
 import { evidenceTail } from '../antigravity/skills/gemini-cache-agy/scripts/evidence-tail.mjs';
+import { apply as applyDshCacheKit } from '../dsh/plugin/index.mjs';
+import { suite } from '../tools/make-dsh-ab.mjs';
 
 const T = Date.parse('2026-12-07T23:40:00+08:00');
 const lines = rows => Buffer.from(rows.map(x => JSON.stringify(x)).join('\n') + '\n');
@@ -92,16 +94,73 @@ test('evidence helper keeps latest literal matches, bounds bytes, and reports a 
   unlinkSync(file); rmdirSync(dir);
 });
 
-test('both SKILL entry points and compact tool are present; Antigravity plugin registers no hooks', () => {
-  const read = p => readFileSync(new URL(p, import.meta.url), 'utf8');
-  const plugin = JSON.parse(read('../antigravity/plugin.json'));
-  assert.match(plugin.name, /^[a-z][a-z0-9-]+$/);
-  assert.equal(plugin.$schema, 'https://antigravity.google/schemas/v1/plugin.json');
-  assert.equal(plugin.hooks, undefined);
-  assert.equal(read('../dsh/gemini-cache-dsh/scripts/evidence-tail.mjs'), read('../antigravity/skills/gemini-cache-agy/scripts/evidence-tail.mjs'));
-  for (const [p, name] of [['../dsh/gemini-cache-dsh/SKILL.md', 'gemini-cache-dsh'], ['../antigravity/skills/gemini-cache-agy/SKILL.md', 'gemini-cache-agy']]) {
-    const skill = read(p);
-    assert.ok(skill.startsWith(`---\nname: ${name}\ndescription: `));
-    assert.match(skill, /scripts\/evidence-tail\.mjs/);
+test('DSH cache policy plugin has one static prompt section and preserves model/profile control', () => {
+  const captured=[];
+  applyDshCacheKit({systemPrompt:{section: value => captured.push(value)}});
+  assert.equal(captured.length,1);
+  const [section]=captured;
+  assert.equal(section.name,'gemini-cache-kit-policy');
+  assert.equal(section.interpolate,false);
+  assert.ok(Number.isFinite(section.order));
+  for(const model of ['gemini-neon','gemini-neon-high','gemini-4-neon','gemini-4-neon-high','antigravity/gemini-4-hydrogen','gemini-hydrogen']) {
+    assert.match(section.text({modelSelection:{model}}),/在同一任务阶段/);
   }
+  for(const model of ['gemini-3-flash','claude-sonnet','deepseek-v3','']) {
+    assert.equal(section.text({modelSelection:{model}}),'');
+  }
+  assert.equal(section.text({modelSelection:{model:'gemini-neon-high'},agent:{options:{model:'gemini-4-hydrogen'}}}),section.text({modelSelection:{model:'gemini-neon-high'}}));
+  assert.equal(section.text({agent:{options:{model:'gemini-4-hydrogen-high'}}}),section.text({modelSelection:{model:'gemini-hydrogen'}}));
+  assert.ok(!/fetch\(|setInterval\(|compaction|tool-result/i.test(section.text({modelSelection:{model:'gemini-neon'}})));
+  const pkg=JSON.parse(readFileSync(new URL('../dsh/plugin/package.json',import.meta.url),'utf8'));
+  const patch=readFileSync(new URL('../dsh/plugin/dsh.bundle.patch.yml',import.meta.url),'utf8');
+  assert.equal(pkg.name,'dsh-gemini-cache-kit');
+  assert.ok(pkg.dsh.bundle.patch);
+  assert.ok(pkg.engines.dsh);
+  assert.match(patch,/gemini-cache-kit-policy/);
+  assert.match(patch,/dsh-gemini-cache-kit/);
+});
+
+test('offline benchmark is deterministic, solves its own fixtures, and targets one million prompt-replay tokens', () => {
+  const a=suite(), again=suite(), alternate=suite('northstar-v2');
+  assert.deepEqual(a.prompts,again.prompts);
+  assert.deepEqual(a.fixtures,again.fixtures);
+  assert.equal(a.prompts.length,26);
+  assert.equal(Object.keys(a.fixtures).length,6);
+  assert.equal(alternate.prompts.length,a.prompts.length);
+  assert.notDeepEqual(alternate.prompts,a.prompts);
+  let cumulativeBytes=0, replay=0, calls=0;
+  for(const prompt of a.prompts){
+    cumulativeBytes+=Buffer.byteLength(prompt.text);
+    const count=prompt.kind==='tool'?2:1;
+    replay+=cumulativeBytes*count; calls+=count;
+  }
+  assert.equal(calls,32);
+  assert.ok(replay/4>=1_000_000 && replay/4<=1_100_000);
+  for(const prompt of a.prompts.filter(x=>x.kind==='tool')){
+    const [id,action,units,line]=a.checks[prompt.number];
+    const path=Object.keys(a.fixtures).find(k=>a.fixtures[k].split('\n').some((row,index)=>index+1===line && row.startsWith(`${id}\t`)));
+    assert.ok(path,`${prompt.number} must have an answer at its stated physical line`);
+    assert.match(a.fixtures[path].split('\n')[line-1],new RegExp(`^${id}\\t${action}\\t${units}\\t`));
+  }
+  assert.ok(a.prompts.every(x=>!x.text.includes('token')));
+});
+
+test('Ludies audit separates the exact OpenAI-compatible request path and model alias', () => {
+  const head='时间,类型,模型,输入Tokens,缓存读Tokens,输出Tokens,请求路径,RequestID';
+  const data=[
+    '2026-12-08 18:40:01,消耗,gemini-neon-high,10000,8500,12,/v1/chat/completions,openai',
+    '2026-12-08 18:40:02,消耗,gemini-neon-high,10000,1200,12,/v1beta/models/gemini-4-neon:streamGenerateContent,google',
+    '2026-12-08 18:40:03,消耗,gemini-3-flash,10000,5000,12,/v1/chat/completions,other-model'
+  ];
+  const input=Buffer.from([head,...data].join('\n'));
+  const filtered=audit('ludies',[input],{model:'gemini-neon-high',api:'openai-completions'});
+  assert.equal(filtered.apiFilter,'openai-completions');
+  assert.equal(filtered.excludedApi,1);
+  assert.deepEqual(filtered.groups.map(g=>[g.model,g.all.n,g.all.cachedInputPct]),[['gemini-neon-high',1,85]]);
+  const native=audit('ludies',[input],{model:'gemini-neon-high',api:'genai'});
+  assert.equal(native.excludedApi,1);
+  assert.deepEqual(native.groups.map(g=>g.api),['genai']);
+  const unknown=audit('ludies',[input],{api:'openai'});
+  assert.equal(unknown.excludedApi,2);
+  assert.equal(unknown.groups.length,0);
 });
