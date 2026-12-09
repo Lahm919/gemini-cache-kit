@@ -2,9 +2,12 @@
 
 面向 DSH Desktop 与 Antigravity + CC Switch 的 Ludies API。DSH 现有原生可启停 bundle 用于 Gemini Neon/Hydrogen；Antigravity 保留原有 `stable-prompt-prefix`。插件只影响新任务的 Agent 指令，不改 API 路由、模型别名、档位、令牌和历史，也不保证第三方缓存一定命中。
 
-- [机制和来源](RESEARCH.md) · [更新记录](CHANGELOG.md)
+- [机制和来源](RESEARCH.md) · [更新记录](CHANGELOG.md) · [Agent 自动化安装引导](AGENT_INSTALL_GUIDE.md)
 - [DSH 原生插件](dsh/plugin/) · [Gemini Neon High A/B 手册](benchmarks/DSH-NEON-AB.zh-CN.md)
 - [离线缓存审计](tools/cache-audit.mjs)
+
+> [!TIP]
+> **给智能体安装本仓库**：直接将本仓库链接发给 Agent，并告诉它：「请阅读 [AGENT_INSTALL_GUIDE.md](AGENT_INSTALL_GUIDE.md)，将本套件安装配置到 Antigravity 和 DSH 中」，智能体即可依照规范自动完成文件部署与生效。
 
 ## DSH Desktop
 
