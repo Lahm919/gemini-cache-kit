@@ -76,3 +76,7 @@ node --test tests/*.test.mjs
 ```
 
 工具不会打印 Prompt、Request ID、令牌、IP 或 API 密钥。私密日志和账单 CSV 不要提交到仓库。
+
+## 开源协议
+
+本项目采用 [Apache-2.0](LICENSE) 开源许可协议。

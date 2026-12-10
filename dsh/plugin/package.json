@@ -1,6 +1,7 @@
 {
   "name": "dsh-gemini-cache-kit",
   "version": "0.3.2",
+  "license": "Apache-2.0",
   "description": "DSH Gemini Cache Kit: a stable Neon/Hydrogen prompt policy that leaves context folding to your existing plugin",
   "type": "module",
   "main": "index.mjs",
